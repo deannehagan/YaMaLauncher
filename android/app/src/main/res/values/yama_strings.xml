@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yama_home_service_label">YaMa Home button</string>
-    <string name="yama_home_service_description">Opens YaMa Launcher when the Home button brings up the Fire TV home screen. It only watches for the Fire TV home screen and reads nothing else.</string>
+    <string name="yama_home_service_description">Makes the Home button open YaMa Launcher (hold Home for the Fire TV home screen). It only reacts to the Home button and reads nothing you type.</string>
 </resources>

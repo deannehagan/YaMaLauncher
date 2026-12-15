@@ -22,21 +22,24 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ResolveInfo;
-import android.util.Log;
-
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.Log;
+import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * Sends the Home button to YaMa: when the Fire TV home screen comes up, YaMa
- * is opened on top of it. Fire OS doesn't let users pick another home app,
- * so this is the usual workaround. Switched on once with ADB:
+ * Makes YaMa the launcher the Home button opens, the way Projectivy does on
+ * Fire TV (Fire OS doesn't let you pick another home app).
+ *
+ * The Home button press itself is caught and opens YaMa, so the Fire TV home
+ * screen never shows and its Settings (which open inside that same screen)
+ * are never touched. Holding Home opens the Fire TV home screen instead.
+ * At startup, the first Fire TV home screen is also replaced by YaMa.
+ *
+ * Switched on once with ADB:
  * adb shell settings put secure enabled_accessibility_services app.yama.launcher/me.efesser.flauncher.YamaHomeService
+ * adb shell settings put secure accessibility_enabled 1
  */
 public class YamaHomeService extends AccessibilityService {
     static final String PREFS = "yama_home_button";
@@ -44,38 +47,12 @@ public class YamaHomeService extends AccessibilityService {
     static final String KEY_PAUSE_UNTIL = "pause_until";
 
     private static final String TAG = "YamaHome";
+    private static final long LONG_PRESS_MS = 700;
+    private static final long STARTUP_WINDOW_MS = 3 * 60_000;
 
-    private long lastLaunch = 0;
-    private final Set<String> homePackages = new HashSet<>();
-    /** Exact screen (activity) names that answer the Home button. */
-    private final Set<String> homeActivities = new HashSet<>();
-
-    @Override
-    protected void onServiceConnected() {
-        super.onServiceConnected();
-        findHomePackages();
-        Log.i(TAG, "Home button helper started; watching " + homePackages + " " + homeActivities);
-    }
-
-    /** Every app that answers the Home button, except YaMa itself. */
-    private void findHomePackages() {
-        homePackages.clear();
-        homePackages.add("com.amazon.tv.launcher");
-        homePackages.add("com.amazon.firehomestarter");
-        try {
-            Intent home = new Intent(Intent.ACTION_MAIN);
-            home.addCategory(Intent.CATEGORY_HOME);
-            List<ResolveInfo> handlers = getPackageManager().queryIntentActivities(home, 0);
-            for (ResolveInfo info : handlers) {
-                if (info.activityInfo != null) {
-                    homePackages.add(info.activityInfo.packageName);
-                    homeActivities.add(info.activityInfo.name);
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        homePackages.remove(getPackageName());
-    }
+    private long homeDownAt = -1;
+    private long connectedAt = 0;
+    private boolean startupHandled = false;
 
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -88,30 +65,65 @@ public class YamaHomeService extends AccessibilityService {
         return services != null && services.contains(context.getPackageName() + "/" + YamaHomeService.class.getName());
     }
 
+    private boolean active() {
+        SharedPreferences prefs = prefs(this);
+        return prefs.getBoolean(KEY_ENABLED, true) && System.currentTimeMillis() >= prefs.getLong(KEY_PAUSE_UNTIL, 0);
+    }
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        connectedAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "Home button helper started");
+    }
+
+    @Override
+    protected boolean onKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_HOME) return false;
+        if (!active()) {
+            homeDownAt = -1;
+            return false;   // let Fire TV handle Home as usual
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() == 0) homeDownAt = event.getEventTime();
+            return true;
+        }
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            long held = homeDownAt < 0 ? 0 : event.getEventTime() - homeDownAt;
+            homeDownAt = -1;
+            if (held >= LONG_PRESS_MS) {
+                Log.i(TAG, "Home held: opening the Fire TV home screen");
+                openFireTvHome(this);
+            } else {
+                Log.i(TAG, "Home pressed: opening YaMa");
+                openYama();
+            }
+            return true;
+        }
+        return true;
+    }
+
+    /** At startup, replace the first Fire TV home screen with YaMa. */
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
-        CharSequence pkg = event.getPackageName();
-        if (pkg == null) return;
-        String name = pkg.toString();
-        String screen = event.getClassName() == null ? "" : event.getClassName().toString();
-        Log.d(TAG, "Screen: " + name + " / " + screen);
-        if (!homePackages.contains(name)) return;
-        // Fire TV's Settings, search, profiles etc. live in the same app as
-        // its home screen, so only react to the home screen itself.
-        if (!isHomeScreen(screen)) return;
-
-        SharedPreferences prefs = prefs(this);
-        if (!prefs.getBoolean(KEY_ENABLED, true)) {
-            Log.d(TAG, "Home button redirect is switched off in YaMa");
+        if (startupHandled || event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        if (SystemClock.elapsedRealtime() - connectedAt > STARTUP_WINDOW_MS) {
+            startupHandled = true;
             return;
         }
-        if (System.currentTimeMillis() < prefs.getLong(KEY_PAUSE_UNTIL, 0)) return;
+        CharSequence pkg = event.getPackageName();
+        CharSequence cls = event.getClassName();
+        if (pkg == null || cls == null) return;
+        if (pkg.toString().equals("com.amazon.tv.launcher") && cls.toString().contains("HomeActivity") && active()) {
+            startupHandled = true;
+            Log.i(TAG, "Startup: replacing the Fire TV home screen with YaMa");
+            openYama();
+        } else if (pkg.toString().equals(getPackageName())) {
+            startupHandled = true;
+        }
+    }
 
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastLaunch < 1500) return;   // one bounce per press
-        lastLaunch = now;
-
+    private void openYama() {
         Intent intent = new Intent(this, MainActivity.class);
         intent.setAction(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -119,21 +131,33 @@ public class YamaHomeService extends AccessibilityService {
                 | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         try {
             startActivity(intent);
-            Log.i(TAG, "Fire TV home (" + name + ") opened; switching to YaMa");
         } catch (Exception e) {
             Log.w(TAG, "Couldn't open YaMa", e);
         }
     }
 
-    private boolean isHomeScreen(String screen) {
-        if (screen.isEmpty()) return false;
-        String lower = screen.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("setting") || lower.contains("search") || lower.contains("profile")
-                || lower.contains("dialog") || lower.contains("notification")) {
+    /** Opens the Fire TV home screen and leaves Home alone for a minute. */
+    static boolean openFireTvHome(Context context) {
+        prefs(context).edit().putLong(KEY_PAUSE_UNTIL, System.currentTimeMillis() + 60_000).apply();
+        Intent home = new Intent(Intent.ACTION_MAIN);
+        home.addCategory(Intent.CATEGORY_HOME);
+        home.setPackage("com.amazon.tv.launcher");
+        home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(home);
+            return true;
+        } catch (Exception e) {
+            try {
+                Intent fallback = context.getPackageManager().getLaunchIntentForPackage("com.amazon.tv.launcher");
+                if (fallback != null) {
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(fallback);
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
             return false;
         }
-        return homeActivities.contains(screen) || lower.contains("homeactivity") || lower.endsWith(".home")
-                || lower.contains("launcheractivity");
     }
 
     @Override

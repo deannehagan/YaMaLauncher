@@ -181,21 +181,7 @@ public class MainActivity extends FlutterActivity
                     YamaHomeService.prefs(this).edit().putBoolean(YamaHomeService.KEY_ENABLED, on != null && on).apply();
                     result.success(true);
                 }
-                case "openFireTvHome" -> {
-                    // Let the Fire TV home screen stay for a minute.
-                    YamaHomeService.prefs(this).edit()
-                            .putLong(YamaHomeService.KEY_PAUSE_UNTIL, System.currentTimeMillis() + 60_000).apply();
-                    Intent home = new Intent(Intent.ACTION_MAIN);
-                    home.addCategory(Intent.CATEGORY_HOME);
-                    home.setPackage("com.amazon.tv.launcher");
-                    home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    try {
-                        startActivity(home);
-                        result.success(true);
-                    } catch (Exception e) {
-                        result.success(false);
-                    }
-                }
+                case "openFireTvHome" -> result.success(YamaHomeService.openFireTvHome(this));
                 case "previewScreensaver" -> {
                     startActivity(new Intent(this, YamaDreamPreviewActivity.class));
                     result.success(true);

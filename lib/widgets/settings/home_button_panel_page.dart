@@ -96,9 +96,9 @@ class _HomeButtonPanelPageState extends State<HomeButtonPanelPage> {
               title: Text("Switch on the Home button helper"),
               content: SingleChildScrollView(
                 child: SelectableText(
-                  "Fire TV doesn't let you choose another home app, so YaMa uses a small accessibility helper: "
-                  "when the Fire TV home screen opens, YaMa opens on top of it. It only watches for the Fire TV "
-                  "home screen.\n\n"
+                  "Fire TV doesn't let you choose another home app, so YaMa uses a small accessibility helper, "
+                  "like Projectivy: pressing Home opens YaMa, and holding Home opens the Fire TV home screen. "
+                  "It only reacts to the Home button.\n\n"
                   "In the platform-tools folder on your PC, first check for other helpers already on:\n\n"
                   "adb shell settings get secure enabled_accessibility_services\n\n"
                   "If that prints null (nothing on), run:\n\n"
@@ -126,7 +126,7 @@ class _HomeButtonPanelPageState extends State<HomeButtonPanelPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
           child: Text(
-            "For Fire TV settings, the Appstore or profiles. After a minute, Home opens YaMa again.",
+            "Or hold the Home button. For Fire TV settings, the Appstore or profiles; after a minute, Home opens YaMa again.",
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
